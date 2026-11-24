@@ -74,10 +74,24 @@ pub async fn run_relay(
 
         let mut published = Vec::with_capacity(batch.len());
         for message in batch {
-            // The idempotency key is the outbox row's id: stable across retries, so a
-            // second attempt at the same row is dropped by the stream's duplicate
-            // window rather than delivered twice.
-            let key = message.id.to_string();
+            // The message id is the key the event was *written* under, so the
+            // consumer's insert collides with the row the write transaction already
+            // made and the duplicate is recognised.
+            //
+            // A row with no key is not published. Publishing it under the row id would
+            // give the same logical event a second identity, which is exactly the
+            // defect that made one event become two rows. Leaving it unpublished keeps
+            // it visible in the backlog instead of losing the signal.
+            let Some(key) = message.idempotency_key.clone() else {
+                error!(
+                    outbox_id = %message.id,
+                    subject = %message.subject,
+                    "outbox row has no idempotency key; not publishing, because the consumer \
+                     could not deduplicate it"
+                );
+                continue;
+            };
+
             match shipment_messaging::publish_to_subject(
                 &jetstream,
                 &message.subject,

@@ -83,6 +83,11 @@ pub struct OutboxWrite<'a> {
     pub event_type: EventType,
     pub subject: &'a str,
     pub payload: &'a Value,
+    /// The same idempotency key as the `shipment_event` row written in this
+    /// transaction. It travels with the event so the consumer can recognise that a
+    /// message is an event it has already applied; without it the consumer's own
+    /// key is different and the unique constraint cannot see the duplicate.
+    pub idempotency_key: &'a str,
 }
 
 async fn insert_outbox(
@@ -91,14 +96,15 @@ async fn insert_outbox(
 ) -> Result<(), StoreError> {
     sqlx::query(
         r#"
-        INSERT INTO outbox (aggregate_id, type, subject, payload)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO outbox (aggregate_id, type, subject, payload, idempotency_key)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(write.aggregate_id)
     .bind(write.event_type.as_db_str())
     .bind(write.subject)
     .bind(write.payload)
+    .bind(write.idempotency_key)
     .execute(&mut **tx)
     .await
     .map_err(StoreError::from_sqlx)?;
@@ -222,6 +228,7 @@ pub async fn create(
             event_type: EventType::Created,
             subject: shipment_contract::Subject::ShipmentCreated.as_str(),
             payload: event_payload,
+            idempotency_key,
         },
     )
     .await?;
@@ -328,6 +335,7 @@ pub async fn advance_status(
             event_type: EventType::StatusChanged,
             subject: shipment_contract::Subject::ShipmentStatusChanged.as_str(),
             payload: event_payload,
+            idempotency_key,
         },
     )
     .await?;

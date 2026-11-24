@@ -38,4 +38,11 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+async-nats.workspace = true
+shipment-messaging.workspace = true
+shipment-store.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic.workspace = true
+uuid.workspace = true
+serde_json.workspace = true

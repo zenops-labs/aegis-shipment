@@ -24,6 +24,9 @@ pub struct OutboxMessage {
     pub payload: Value,
     pub headers: Value,
     pub created_at: DateTime<Utc>,
+    /// The idempotency key the event was written under. Published as `Nats-Msg-Id`
+    /// so the consumer sees the producer's key, not a per-attempt one.
+    pub idempotency_key: Option<String>,
 }
 
 /// Read a batch of unpublished rows, oldest first.
@@ -43,7 +46,7 @@ pub struct OutboxMessage {
 pub async fn unpublished(pool: &PgPool, limit: i64) -> Result<Vec<OutboxMessage>, StoreError> {
     let rows = sqlx::query(
         r#"
-        SELECT id, aggregate_id, subject, payload, headers, created_at
+        SELECT id, aggregate_id, subject, payload, headers, created_at, idempotency_key
         FROM outbox
         WHERE published_at IS NULL
         ORDER BY created_at, id
@@ -65,6 +68,9 @@ pub async fn unpublished(pool: &PgPool, limit: i64) -> Result<Vec<OutboxMessage>
                 payload: row.try_get("payload").map_err(StoreError::from_sqlx)?,
                 headers: row.try_get("headers").map_err(StoreError::from_sqlx)?,
                 created_at: row.try_get("created_at").map_err(StoreError::from_sqlx)?,
+                idempotency_key: row
+                    .try_get("idempotency_key")
+                    .map_err(StoreError::from_sqlx)?,
             })
         })
         .collect()

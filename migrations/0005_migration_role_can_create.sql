@@ -1,0 +1,25 @@
+-- 0005 — let the migration role create objects in the schema
+--
+-- Rollback position: every image from 0.1.0 on can run against this migration. It
+-- changes one privilege and no data.
+--
+-- Why this exists, stated as the defect it fixes.
+--
+-- Migration 0002 granted the migration role USAGE on schema public and made it the
+-- owner of the tables. Ownership is not enough to create an index: that needs CREATE
+-- on the containing schema. So the migration role could ALTER the tables it owned but
+-- not add an index to them, and migration 0004 failed with "permission denied for
+-- schema public". Every future migration would have hit the same wall.
+--
+-- Caught by applying the migrations to a real database rather than by reading them.
+--
+-- Run this as the schema owner (the role that owns schema public), not as
+-- aegis_shipment_migrate: a role cannot grant itself privileges, and running it as the
+-- migration role prints "no privileges were granted" and exits 0. That warning is the
+-- signal you are the wrong user. In this repository's local profile that user is the
+-- container's bootstrap superuser; on RDS it is the master user, once, at setup.
+--
+-- The runtime role deliberately does not get this. It is the difference the role split
+-- exists to make; the store integration test asserts that DDL is refused.
+
+GRANT CREATE ON SCHEMA public TO aegis_shipment_migrate;
