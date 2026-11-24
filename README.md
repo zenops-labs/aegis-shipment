@@ -53,15 +53,36 @@ Pinned in `rust-toolchain.toml` to **1.97.1** — the version recorded as verifi
 ## Verification
 
 ```bash
-cargo fmt --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test                                   # unit tests only, no infrastructure
-cargo test --features integration            # needs real Postgres and NATS
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace                             # 39 unit and contract tests, no infrastructure
+cargo test --workspace --features integration -- --test-threads=1   # +18, needs Postgres and NATS
 ```
 
-The integration tests are gated on the `integration` feature so they never run
-silently and never pass by skipping. See `tests/README.md` for how to start the
-dependencies and how to state which profile you ran.
+The integration tests are gated on the `integration` **feature** so they never run
+silently and never pass by skipping. `tests/README.md` has the commands to start
+PostgreSQL and NATS on loopback, the migration order, and which profile the results
+in the `AEGIS-052` report came from.
+
+Last full run, 2026-11-24, against fresh containers (`postgres:17-alpine`,
+`nats:2.11-alpine -js`) on loopback:
+
+```
+cargo test --workspace --features integration -- --test-threads=1   exit 0
+  57 passed; 0 failed; 0 ignored
+    contract  5 unit + 7 contract
+    domain   11
+    service  16
+    messaging 5 integration
+    service   5 end-to-end over gRPC
+    store     8 integration
+```
+
+## Dependencies
+
+27 direct dependencies, all Apache-2.0, MIT, or dual-licensed with one of the two
+available. None is copyleft-only. The record and the reasoning for each are in
+`docs/DEPENDENCIES.md`.
 
 ## Migrations
 
