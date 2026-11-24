@@ -7,5 +7,25 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+description = "Schema access: SQLx queries, idempotent writes and the transactional outbox."
+
 [lints]
 workspace = true
+
+[features]
+# Integration tests need a real PostgreSQL. Off by default so plain `cargo test`
+# neither needs infrastructure nor passes by skipping.
+integration = []
+
+[dependencies]
+chrono.workspace = true
+serde_json.workspace = true
+shipment-contract.workspace = true
+shipment-domain.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
