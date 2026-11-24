@@ -7,5 +7,35 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+description = "The Tonic service implementation and the wiring both binaries share."
+
 [lints]
 workspace = true
+
+[features]
+integration = []
+
+[dependencies]
+async-nats.workspace = true
+chrono.workspace = true
+opentelemetry.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry-semantic-conventions.workspace = true
+opentelemetry_sdk.workspace = true
+serde_json.workspace = true
+shipment-contract.workspace = true
+shipment-domain.workspace = true
+shipment-messaging.workspace = true
+shipment-store.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

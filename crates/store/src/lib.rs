@@ -13,6 +13,6 @@ pub use error::StoreError;
 pub use outbox::{OutboxMessage, mark_published, unpublished, unpublished_count};
 pub use pool::{connect_runtime, connect_runtime_with_acquire_timeout};
 pub use shipment::{
-    IDEMPOTENCY_CONSTRAINT, WriteOutcome, advance_status, create, get, list_events, map_event_row,
-    map_shipment_row,
+    IDEMPOTENCY_CONSTRAINT, WriteOutcome, advance_status, apply_stream_event, create, get,
+    list_events, map_event_row, map_shipment_row,
 };

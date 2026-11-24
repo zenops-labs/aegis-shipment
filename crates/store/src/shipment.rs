@@ -144,12 +144,18 @@ pub async fn create(
     pool: &PgPool,
     new: &NewShipment,
     idempotency_key: &str,
-    event_payload: &Value,
+    build_payload: impl FnOnce(Uuid) -> Result<Value, serde_json::Error>,
     occurred_at: DateTime<Utc>,
 ) -> Result<WriteOutcome, StoreError> {
     let mut tx = pool.begin().await.map_err(StoreError::from_sqlx)?;
 
     let shipment_id = Uuid::new_v4();
+    // The payload is built from the id this function is about to use, so the event,
+    // the outbox row and the shipment cannot disagree about which id they describe.
+    let event_payload = build_payload(shipment_id).map_err(|e| {
+        StoreError::Integrity(format!("event payload could not be serialised: {e}"))
+    })?;
+    let event_payload = &event_payload;
 
     sqlx::query("SET CONSTRAINTS shipment_event_shipment_id_fkey DEFERRED")
         .execute(&mut *tx)
@@ -351,6 +357,86 @@ pub async fn get(pool: &PgPool, id: Uuid) -> Result<Option<Shipment>, StoreError
     row.as_ref().map(map_shipment_row).transpose()
 }
 
+/// Apply one message from the stream to `shipment_event`.
+///
+/// Returns `Ok(true)` when a row was written and `Ok(false)` when the message was a
+/// duplicate. The distinction is recorded here, in one place, rather than left to
+/// each caller to infer from an error type.
+///
+/// The whole method is one insert. There is no read-then-write, because the unique
+/// constraint is the guard: a duplicate delivery is refused by the database, and the
+/// refusal is the expected answer rather than a failure. That is what makes duplicate
+/// delivery a test case (E-3) rather than an incident.
+///
+/// The `shipment_id` and `type` come from the payload, and both are validated before
+/// the insert: a message naming a shipment that does not exist must fail the foreign
+/// key rather than silently create a timeline with no shipment behind it.
+pub async fn apply_stream_event(
+    pool: &PgPool,
+    idempotency_key: &str,
+    payload: &Value,
+) -> Result<bool, StoreError> {
+    use shipment_contract::{CreatedPayload, StatusChangedPayload};
+    use shipment_domain::EventType;
+
+    let shipment_id_text = payload
+        .get("shipment_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| StoreError::Integrity("payload has no shipment_id".to_owned()))?;
+    let shipment_id = Uuid::parse_str(shipment_id_text)
+        .map_err(|_| StoreError::Integrity("payload shipment_id is not a uuid".to_owned()))?;
+
+    // The event type follows from which payload shape validates, and each shape
+    // rejects an unknown field, so a malformed message cannot be half-accepted.
+    let (event_type, occurred_at) =
+        match serde_json::from_value::<StatusChangedPayload>(payload.clone()) {
+            Ok(changed) => {
+                changed
+                    .validate()
+                    .map_err(|e| StoreError::Integrity(e.to_string()))?;
+                (EventType::StatusChanged, changed.occurred_at)
+            }
+            Err(_) => {
+                let created =
+                    serde_json::from_value::<CreatedPayload>(payload.clone()).map_err(|e| {
+                        StoreError::Integrity(format!("payload matches no event schema: {e}"))
+                    })?;
+                created
+                    .validate()
+                    .map_err(|e| StoreError::Integrity(e.to_string()))?;
+                (EventType::Created, created.occurred_at)
+            }
+        };
+
+    let result = sqlx::query(
+        r#"
+        INSERT INTO shipment_event
+            (shipment_id, type, payload, occurred_at, idempotency_key)
+        VALUES ($1, $2, $3, $4, $5)
+        "#,
+    )
+    .bind(shipment_id)
+    .bind(event_type.as_db_str())
+    .bind(payload)
+    .bind(occurred_at)
+    .bind(idempotency_key)
+    .execute(pool)
+    .await;
+
+    match result {
+        Ok(_) => Ok(true),
+        Err(err) => {
+            let mapped = StoreError::from_sqlx(err);
+            if matches!(&mapped, StoreError::Duplicate { constraint } if constraint == IDEMPOTENCY_CONSTRAINT)
+            {
+                Ok(false)
+            } else {
+                Err(mapped)
+            }
+        }
+    }
+}
+///
 /// Read the tracking timeline, newest first, one page at a time.
 ///
 /// Pagination is keyset on `(recorded_at, id)` rather than `OFFSET`, so a page

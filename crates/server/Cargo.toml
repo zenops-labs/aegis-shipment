@@ -7,5 +7,24 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+description = "The gRPC server binary. The default deployment; the worker is optional."
+
 [lints]
 workspace = true
+
+[[bin]]
+name = "shipment-server"
+path = "src/main.rs"
+
+[dependencies]
+async-nats.workspace = true
+shipment-contract.workspace = true
+shipment-messaging.workspace = true
+shipment-service.workspace = true
+shipment-store.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+tonic-health.workspace = true
+tonic-prost.workspace = true
+tracing.workspace = true

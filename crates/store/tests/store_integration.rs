@@ -56,9 +56,15 @@ async fn create_then_get_round_trips() {
     let occurred_at = Utc::now();
     let payload = payload_for(&new);
 
-    let outcome = shipment_store::create(&db.pool, &new, "rt-key-1", &payload, occurred_at)
-        .await
-        .expect("create succeeds");
+    let outcome = shipment_store::create(
+        &db.pool,
+        &new,
+        "rt-key-1",
+        |_id| Ok(payload.clone()),
+        occurred_at,
+    )
+    .await
+    .expect("create succeeds");
     assert!(!outcome.replayed);
     assert_eq!(outcome.shipment.status, Status::Created);
 
@@ -79,12 +85,24 @@ async fn replaying_a_create_writes_nothing_second_time() {
     let occurred_at = Utc::now();
     let payload = payload_for(&new);
 
-    let first = shipment_store::create(&db.pool, &new, "same-key", &payload, occurred_at)
-        .await
-        .expect("first create");
-    let second = shipment_store::create(&db.pool, &new, "same-key", &payload, occurred_at)
-        .await
-        .expect("second create");
+    let first = shipment_store::create(
+        &db.pool,
+        &new,
+        "same-key",
+        |_id| Ok(payload.clone()),
+        occurred_at,
+    )
+    .await
+    .expect("first create");
+    let second = shipment_store::create(
+        &db.pool,
+        &new,
+        "same-key",
+        |_id| Ok(payload.clone()),
+        occurred_at,
+    )
+    .await
+    .expect("second create");
 
     assert!(second.replayed, "the second create must report a replay");
     assert_eq!(first.shipment.id, second.shipment.id);
@@ -110,7 +128,14 @@ async fn concurrent_creates_with_the_same_key_produce_one_row() {
         let new = new.clone();
         let payload = payload.clone();
         handles.push(tokio::spawn(async move {
-            shipment_store::create(&pool, &new, "race-key", &payload, occurred_at).await
+            shipment_store::create(
+                &pool,
+                &new,
+                "race-key",
+                |_id| Ok(payload.clone()),
+                occurred_at,
+            )
+            .await
         }));
     }
 
@@ -141,10 +166,15 @@ async fn advance_status_is_idempotent_and_appends_one_event() {
     db.reset().await;
 
     let new = new_shipment("REF-ADV-1");
-    let created =
-        shipment_store::create(&db.pool, &new, "adv-create", &payload_for(&new), Utc::now())
-            .await
-            .expect("create");
+    let created = shipment_store::create(
+        &db.pool,
+        &new,
+        "adv-create",
+        |_id| Ok(payload_for(&new)),
+        Utc::now(),
+    )
+    .await
+    .expect("create");
 
     let applied =
         transition(Status::Created, Status::InTransit).expect("created -> in_transit is legal");
@@ -197,7 +227,7 @@ async fn a_concurrent_advance_is_refused_rather_than_skipping_a_state() {
         &db.pool,
         &new,
         "race-adv-create",
-        &payload_for(&new),
+        |_id| Ok(payload_for(&new)),
         Utc::now(),
     )
     .await
@@ -263,9 +293,15 @@ async fn the_outbox_holds_one_row_per_event_and_marks_published() {
     db.reset().await;
 
     let new = new_shipment("REF-OUTBOX-1");
-    shipment_store::create(&db.pool, &new, "outbox-key", &payload_for(&new), Utc::now())
-        .await
-        .expect("create");
+    shipment_store::create(
+        &db.pool,
+        &new,
+        "outbox-key",
+        |_id| Ok(payload_for(&new)),
+        Utc::now(),
+    )
+    .await
+    .expect("create");
 
     let pending = shipment_store::unpublished(&db.pool, 10)
         .await
@@ -300,7 +336,7 @@ async fn list_events_pages_newest_first_without_repeating() {
         &db.pool,
         &new,
         "page-create",
-        &payload_for(&new),
+        |_id| Ok(payload_for(&new)),
         Utc::now(),
     )
     .await
