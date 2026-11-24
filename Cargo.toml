@@ -64,7 +64,7 @@ sqlx = { version = "0.8", default-features = false, features = [
 ] }
 
 # Messaging.
-async-nats = "0.3"
+async-nats = "0.53"
 
 # Telemetry.
 tracing = "0.1"
