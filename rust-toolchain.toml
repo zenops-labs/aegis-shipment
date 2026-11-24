@@ -1,0 +1,15 @@
+# Pinned to the compiler the project verified (rustc/cargo 1.97.1, recorded in
+# aegis-project/coordination/repositories.yaml on 2026-11-24).
+#
+# Why an exact manifest-chained channel and not "stable": "stable" moves to a
+# new compiler without a commit, so a build failure or a new lint would arrive
+# unreviewed. Why not the bare "1.97.1" name either, which resolves to the same
+# version: on the machine this was written, the named 1.97.1 toolchain was a
+# rustc-only install with no rust-std, and `rustc --version` and `cargo --version`
+# both looked correct while every build failed with "can't find crate for std".
+# A version pin does not prove a toolchain is complete; run `rustup toolchain
+# install 1.97.1` (or `rustup component add rust-std`) on a new machine.
+[toolchain]
+channel = "1.97.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

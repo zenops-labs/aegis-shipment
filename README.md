@@ -1,66 +1,79 @@
-# aegis-shipment
+# Aegis shipment domain service
 
-The shipment domain service: owns the data model, the state machine, the database schema and the events.
+A Rust workspace. Two binaries share one domain crate and one schema:
 
-**Status: scaffold only.** No application code exists. First implementation task `AEGIS-052` is unapproved.
+| Binary | Purpose | Default in the milestone |
+| --- | --- | --- |
+| `shipment-server` | gRPC server, owns the state machine and the database | yes |
+| `shipment-worker` | JetStream consumer; projects events into the read model | **no** — in-process consumption is the default (ADR-0004) |
 
-## Responsibility
+## Crates
 
-This service owns:
-
-- the domain model and the legal state transitions;
-- the gRPC contract implementation (`aegis-project/contracts/proto/`);
-- SQL migrations and the per-environment database role usage;
-- event publication and consumption, including idempotency and dead-lettering;
-- an optional worker binary, deployable separately if independent scaling or failure isolation is demonstrated.
-
-It does **not** own the external REST shape, authentication, or Kubernetes deployment.
-
-## Domain, deliberately small
-
-| Entity | Purpose |
+| Crate | Owns |
 | --- | --- |
-| `shipment` | one parcel journey: `created`, `in_transit`, `delivered`, `cancelled` |
-| `shipment_event` | append-only tracking timeline, unique on `idempotency_key` |
-| `outbox` | only if the outbox pattern is adopted (see the data design doc) |
+| `shipment-domain` | the domain model and the transition table. No I/O, no async |
+| `shipment-store` | schema access: SQLx queries, idempotency, the transactional outbox |
+| `shipment-messaging` | NATS JetStream publication, consumption and bounded delivery |
+| `shipment-contract` | the gRPC and event shapes, generated from the vendored contract |
+| `shipment-service` | the Tonic implementation and the wiring both binaries share |
+| `shipment-server` | binary: gRPC server |
+| `shipment-worker` | binary: the optional separate consumer |
 
-No real people, no addresses beyond coarse synthetic site codes, no payment data.
+## Contract provenance — read this before changing a message shape
 
-## Events
+`aegis-project/contracts/proto/` and `aegis-project/contracts/events/` are the
+canonical contracts, but **at the time of writing neither directory exists in
+that repository** and ADR-0003 is still `Proposed`. See
+[docs/CONTRACT_PROVENANCE.md](docs/CONTRACT_PROVENANCE.md) for what that means
+and what must happen when the real contracts land.
 
-| Subject | Consumers |
-| --- | --- |
-| `aegis.shipment.created.v1` | worker, audit |
-| `aegis.shipment.status_changed.v1` | worker, audit |
+## Toolchain
 
-Rules that must hold in code, not only in a document:
+Pinned in `rust-toolchain.toml` to **1.97.1** — the version recorded as verified in
+`aegis-project/coordination/repositories.yaml`.
 
-- a consumer is idempotent on `idempotency_key`;
-- duplicate delivery is a test case;
-- failures after `max_deliver` reach a dead-letter subject with headers preserved;
-- the publisher either uses an outbox or documents the dual-write gap.
-
-## Stack
-
-Rust: Tonic, Tokio, SQLx, `tracing` + OpenTelemetry. PostgreSQL. NATS JetStream. See `aegis-project/docs/adr/0004-application-runtime-topology.md` (Proposed).
+> [!WARNING]
+> A version number does not prove a toolchain is complete. On the machine this
+> was written the named `1.97.1` toolchain was installed **rustc-only**: no
+> `rust-std`, and no `cargo` of its own. `rustc --version` and `cargo --version`
+> both printed `1.97.1`, and every build failed with `can't find crate for std`.
+>
+> On a fresh machine run:
+>
+> ```bash
+> rustup toolchain install 1.97.1 --component rustfmt clippy
+> rustc --version && cargo --version && cargo build --workspace
+> ```
+>
+> If `rustup toolchain uninstall 1.97.1` then reinstalling fixes a broken install,
+> do that rather than switching the pin. Do not fall back to `stable` to make a
+> build pass: `stable` moves without a commit, so the compiler would change
+> unreviewed.
 
 ## Verification
 
 ```bash
-# Not yet runnable. Once code exists:
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-# integration tests need a live database; state the connection method used
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test                                   # unit tests only, no infrastructure
+cargo test --features integration            # needs real Postgres and NATS
 ```
+
+The integration tests are gated on the `integration` feature so they never run
+silently and never pass by skipping. See `tests/README.md` for how to start the
+dependencies and how to state which profile you ran.
 
 ## Migrations
 
-Forward-only, additive within one release so a Git revert of the image stays safe. Every migration states which image versions can run against it. Runtime roles never hold DDL rights.
+Forward-only and additive within a release, so reverting the image stays safe.
+The runtime role has no DDL rights; migrations run as a separate role. See
+`migrations/README.md`, which states each migration's rollback position.
 
 ## Canonical context
 
-[aegis-project](https://github.com/zenops-labs/aegis-project) holds requirements, decisions, contracts and the data design. This README summarises; it does not decide.
+[aegis-project](https://github.com/zenops-labs/aegis-project) holds requirements,
+decisions, contracts and the data design. This README summarises; it does not
+decide.
 
 ## Licence
 
