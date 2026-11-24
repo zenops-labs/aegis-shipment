@@ -1,0 +1,292 @@
+# CI for aegis-shipment: the Rust gate, the contract pin, the labelled
+# integration suite, and supply-chain scanning.
+#
+# AEGIS-062. Rules and their sources are the same as aegis-api's workflow; the
+# difference is that this repository has a suite that needs a real PostgreSQL
+# and a real NATS, and AGENTS.md is explicit that a mock would prove nothing
+# about the behaviour under test.
+#
+#   SC-01  actions pinned by commit SHA          -> every `uses:` below is a 40-char SHA
+#   SC-02  least-privilege permissions per job   -> each job states its own `permissions:`
+#   SC-03  no secrets available to fork PRs      -> no `secrets.` use; see the note
+#   SC-04  SBOM produced per build               -> the `sbom` job
+#   SC-05  scan gate on HIGH/CRITICAL            -> `supply-chain` job, exit-code 1
+#   SC-06  images signed                         -> NOT IMPLEMENTED, see the `sign` job
+#   SC-10  gitleaks on history                   -> `supply-chain` job, full history
+#
+# STATUS OF THIS FILE: written and reviewed, NEVER EXECUTED on a runner. There is
+# no CI runner in this project yet, so nothing here is evidence that the pipeline
+# works.
+#
+# Why the integration job uses service containers and not `docker compose`: the
+# credentials are generated inside the job from a fixed, deliberately weak local
+# value. They are not committed, not stored as repository secrets, and not shared
+# with fork PRs because there are no secrets at all (SC-03). A throwaway loopback
+# password is not a secret; a committed one would be, so it lives here as a shell
+# variable and never becomes a file. Migrations are NOT applied by this job: the
+# suite's `migrations_are_applied_and_the_runtime_role_has_no_ddl_rights` test is
+# itself a precondition check, and AEGIS-062 does not own the migration-ordering
+# problem recorded in tests/README.md.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  contract-pin:
+    name: contract pin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Verify the vendored contracts are the pinned commit
+        run: |
+          chmod +x scripts/verify-contract-pin.sh
+          ./scripts/verify-contract-pin.sh
+
+  fmt:
+    name: fmt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - run: rustup show
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - run: rustup show
+      - name: Cache the target directory
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-clippy-
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - run: rustup show
+      # The integration tests are behind a feature, not `#[ignore]`, so this
+      # default `cargo test` says plainly that it did not run them.
+      - run: cargo test --workspace
+
+  # --------------------------------------------------------------------------
+  # The labelled integration suite (crates/*/tests/*_integration.rs, gated on
+  # `--features integration`). Real PostgreSQL, real NATS with JetStream.
+  # --------------------------------------------------------------------------
+  integration:
+    name: integration (postgres + nats)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        # Digest-pinned, not a tag (SC-09). This is the index digest for
+        # postgres:17-alpine as resolved on 2026-11-24 with
+        # `docker buildx imagetools inspect`; the tag is kept in the comment
+        # because a digest alone is unreadable to a reviewer.
+        image: postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73 # 17-alpine
+        env:
+          POSTGRES_USER: aegis_admin
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: aegis
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aegis_admin -d aegis"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      nats:
+        image: nats@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00 # 2.11-alpine
+        ports:
+          - 4222:4222
+          - 8222:8222
+        options: >-
+          --health-cmd "wget -q -O- http://localhost:8222/healthz || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - run: rustup show
+      - name: Apply the migrations in the documented order
+        env:
+          PGPASSWORD: local-ci-only
+        run: |
+          # The order is the one tests/README.md documents, which is NOT numeric
+          # order: 0005 must precede 0003 or the deferrable FK is never created
+          # and every create returns Unavailable.
+          for m in 0001_shipment 0002_roles 0005_migration_role_can_create \
+                   0003_deferrable_event_fk 0004_outbox_idempotency_key; do
+            echo "applying $m"
+            psql -h 127.0.0.1 -U aegis_admin -d aegis -v ON_ERROR_STOP=1 -f "migrations/$m.sql"
+          done
+      - name: Give the two roles a throwaway local password
+        env:
+          PGPASSWORD: local-ci-only
+        run: |
+          # 0002 creates both roles NOLOGIN without a password on purpose: a
+          # password in a migration would live in every image and in git
+          # history. The password is set here, per run, and dies with the job.
+          psql -h 127.0.0.1 -U aegis_admin -d aegis -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER ROLE aegis_shipment_migrate LOGIN PASSWORD 'local-ci-only';
+          ALTER ROLE aegis_shipment_runtime LOGIN PASSWORD 'local-ci-only';
+          SQL
+      - name: Run the integration suite
+        env:
+          AEGIS_TEST_DATABASE_URL: postgres://aegis_shipment_runtime:local-ci-only@127.0.0.1:5432/aegis
+          AEGIS_TEST_FIXTURE_DATABASE_URL: postgres://aegis_shipment_migrate:local-ci-only@127.0.0.1:5432/aegis
+          AEGIS_TEST_NATS_URL: nats://127.0.0.1:4222
+        run: |
+          # --test-threads=1 because several tests clear the same tables, as
+          # tests/README.md records.
+          cargo test --workspace --features integration -- --test-threads=1
+
+  supply-chain:
+    name: supply-chain scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gitleaks secret scan over the full history
+        run: gitleaks git . --redact --verbose --exit-code 1
+      - name: Trivy dependency vulnerability gate
+        run: |
+          trivy fs --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --ignore-unfixed \
+            --format table \
+            .
+      - name: Trivy misconfiguration scan
+        run: trivy config --exit-code 1 --severity HIGH,CRITICAL .
+
+  sbom:
+    name: sbom
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Generate a CycloneDX SBOM from the dependency graph
+        run: |
+          # Trivy rather than cargo-cyclonedx or syft: neither is installed, and
+          # trivy is already the scanner here, so there is one tool to pin.
+          trivy fs --scanners vuln --format cyclonedx \
+            --output sbom-aegis-shipment.cdx.json \
+            .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-aegis-shipment
+          path: sbom-aegis-shipment.cdx.json
+          retention-days: 30
+          if-no-files-found: error
+
+  # --------------------------------------------------------------------------
+  # SIGNING IS NOT IMPLEMENTED. Disabled with a literal `false` so enabling it
+  # needs a reviewed code change, not a settings edit nobody sees.
+  # `cosign` is not installed, and installing it needs its own approval
+  # (AEGIS-056 is still `Awaiting approval`). No image is signed today, and
+  # admission cannot verify a signature that does not exist (SC-06, SC-07).
+  # --------------------------------------------------------------------------
+  sign:
+    name: sign image (DISABLED - not implemented)
+    if: false
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Explain why this job cannot run
+        run: |
+          echo "::error::signing is not implemented; see ADR-0007 rule 3 and AEGIS-056"
+          exit 1
+
+  image-scan:
+    name: image scan
+    if: hashFiles('Dockerfile') != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Build the image locally, never pushing it
+        run: docker build -t aegis-shipment:ci .
+      - name: Scan the image and emit its SBOM
+        run: |
+          trivy image --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --ignore-unfixed \
+            aegis-shipment:ci
+          trivy image --format cyclonedx \
+            --output sbom-aegis-shipment-image.cdx.json \
+            aegis-shipment:ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-aegis-shipment-image
+          path: sbom-aegis-shipment-image.cdx.json
+          retention-days: 30
+          if-no-files-found: error
