@@ -1,0 +1,25 @@
+# The contract pin for aegis-shipment.
+#
+# ADR-0003 rule 2: a consumer pins a tag or commit SHA, never a branch and never a
+# relative path.
+#
+# `commit` is the aegis-project commit the vendored files under contracts/ were
+# taken from. It is checked by scripts/verify-contract-pin.sh, which compares the
+# SHA-256 of each file below against the same file at that commit.
+#
+# This service *produces* the proto and the event schemas, so its vendored copies
+# are the input to a contract change rather than a follower of one: a change starts
+# in aegis-project (ADR-0003 rule 6) and is copied here with the pin moved in the
+# same commit. The check still applies, because a producer whose generated server
+# disagrees with the published contract is the drift this project forbids.
+#
+# This commit exists only in local history at the time of writing; aegis-project
+# has not been pushed with contracts/. That is recorded as a limitation in
+# docs/CONTRACT_PROVENANCE.md rather than hidden.
+repo_url=https://github.com/zenops-labs/aegis-project.git
+commit=8333673f518ce266792c31f3890edc64c6d37068
+
+# Files verified, relative to each repository's root.
+file=contracts/proto/aegis/shipment/v1/shipment.proto
+file=contracts/events/aegis.shipment.created.v1.json
+file=contracts/events/aegis.shipment.status_changed.v1.json

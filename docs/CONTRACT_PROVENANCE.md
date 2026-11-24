@@ -1,40 +1,65 @@
 # Contract provenance — read this first
 
-**Status:** `Proposed`, recording a **gap in the control repository**. Next action:
-someone with authority over `aegis-project` creates `contracts/`, or this record
-is superseded by a decision not to.
+**Status:** `Implemented`, superseded in part. **Next action:** re-run
+`scripts/verify-contract-pin.sh` after any contract bump.
 
-## The problem
+## The problem is resolved (AEGIS-062)
 
-`AEGIS-052` instructs this service to implement the proto contract and the event
-schemas, and forbids changing a subject or a field. Two independent statements in
-`aegis-project` say where those contracts live:
+`aegis-project/contracts/` now exists and is canonical as of 2026-11-25. This
+repository no longer resolves its contract against a private copy: it vendors the
+canonical files and pins them.
 
-- `coordination/repositories.yaml` — `contracts: [{name: protobuf, path:
-  aegis-project/contracts/proto}, {name: events, path: aegis-project/contracts/events}]`
-- `docs/REPOSITORY_MAP.md` §4 — the same paths, as the canonical location
-- `docs/adr/0003-contract-ownership.md` — "canonical contracts live in
-  `aegis-project/contracts/`… One source of truth"
+| File | Status |
+| --- | --- |
+| `contracts/PINNED_CONTRACT` | the `aegis-project` commit and the verified file list |
+| `scripts/verify-contract-pin.sh` | recomputes the SHA-256 of each file against that commit and fails on any difference |
 
-**None of those paths exist in the repository.** Verified 2026-11-24:
+The later sections are kept because they record how the shapes were derived and
+which choices are still provisional. They are history, not current state.
+
+## Bumping the pin
+
+1. Change the contract in `aegis-project` first (ADR-0003 rule 6: contract,
+   producer, consumer, GitOps).
+2. Copy the changed files over the vendored copies. Do not merge by hand.
+3. Update `commit=` in `contracts/PINNED_CONTRACT` in the same commit.
+4. AEGIS_PROJECT_DIR=<clone> ./scripts/verify-contract-pin.sh must print `OK`.
+5. `cargo test -p shipment-contract` — the contract tests compare this service's
+   serialised output against the event schemas.
+
+Never edit a vendored file without moving the pin.
+
+## Why vendoring plus a checksum, and not something else
+
+ADR-0003 forbids a relative path across repositories (rule 2) and a submodule
+(rule 7). Fetching the contract in `build.rs` would make a network call part of
+every offline `cargo build`. A published crate is a new trust boundary for three
+files. Vendoring plus a pinned commit plus a checksum check is the option that
+builds offline, works in CI, and still makes an edited copy visible.
+
+This service **produces** the proto and both event schemas, so its vendored copies
+are the input to a contract change, not a follower of one. The check still applies:
+a producer whose generated server disagrees with the published contract is exactly
+the drift this project forbids.
+
+## Limitation, recorded rather than hidden
+
+The pinned commit `8333673` existed **only in local history** when this pin was
+written: `aegis-project` had not been pushed with `contracts/`. The script's
+fetch-from-remote route therefore fails today:
 
 ```
-$ cd aegis-project && ls contracts
-ls: contracts: No such file or directory
-$ find . -path ./.git -prune -o -type f -name '*.proto' -print
-$ 
-$ find . -path ./.git -prune -o -type f -name '*.avsc' -print
-$ 
+$ git fetch <origin> 8333673f518ce266792c31f3890edc64c6d37068
+fatal: remote error: upload-pack: not our ref 8333673f518ce266792c31f3890edc64c6d37068
 ```
 
-So the task as written cannot be followed literally: there is no contract to
-consume, and there is also no pin to hold (ADR-0003 is `Proposed`, and its own
-rule is a tag or commit SHA, never a relative path).
+Only the on-disk route has been run, and only locally. The CI workflow job that
+uses the other route is written but has never executed.
 
-## What was done instead
+## How the shapes were derived (historical)
 
-The shapes were derived from the only authoritative description that does exist,
-`aegis-project/docs/architecture/DATA_AND_MESSAGING.md`:
+The shapes were derived from the only authoritative description that existed on
+2026-11-24, `aegis-project/docs/architecture/DATA_AND_MESSAGING.md`:
 
 | Contract file | Derived from |
 | --- | --- |
@@ -42,9 +67,8 @@ The shapes were derived from the only authoritative description that does exist,
 | `contracts/events/aegis.shipment.created.v1.json` | §3, row 1 |
 | `contracts/events/aegis.shipment.status_changed.v1.json` | §3, row 2 |
 
-Every file carries a provenance header naming this state. Every choice the
-design document does **not** state is marked `PROVISIONAL` in place. The
-provisional choices are:
+Every choice the design document does **not** state is marked `PROVISIONAL` in
+place:
 
 | Choice | Why it had to be invented |
 | --- | --- |
@@ -54,26 +78,6 @@ provisional choices are:
 | Everything on the wire is `string`, timestamps RFC 3339 | avoids inventing `google.protobuf` imports the canonical contract may or may not use |
 | JSON Schema rather than Avro | §3 names subjects and payloads, not an encoding; JSON is what NATS carries without a schema registry |
 
-## What this costs, stated plainly
-
-`aegis-api` must not generate its client from this copy. If it does, and the real
-contract differs, the two services disagree in a way no test in either repository
-can see — exactly the failure ADR-0003 exists to prevent. The REST edge should
-wait for the canonical contract or be reviewed against this document.
-
-## When the real contract lands
-
-1. Copy the canonical proto over `contracts/proto/aegis/shipment/v1/shipment.proto`,
-   verbatim. Do not merge the two.
-2. Copy the canonical event schemas over `contracts/events/`.
-3. Record the pinned commit in `aegis-project/coordination/repositories.yaml`.
-4. `cargo test --features integration -p shipment-contract` — the contract tests
-   compare this service's serialised output against the schemas.
-5. Expect the provisional fields to be wrong. That is the point of marking them.
-
-## Why the contract is vendored rather than fetched at build time
-
-ADR-0003 forbids a relative path across repositories at build time, and a
-submodule is explicitly rejected. A vendored copy plus an explicit provenance
-header is the only option available that still builds offline in CI. The header
-is what keeps it honest.
+The `PROVISIONAL` markers are now contract-level questions awaiting confirmation,
+not one service's local guesses. Resolving them is a contract change under
+ADR-0003 rule 6 and is **not** part of AEGIS-062.

@@ -22,10 +22,11 @@ A Rust workspace. Two binaries share one domain crate and one schema:
 ## Contract provenance — read this before changing a message shape
 
 `aegis-project/contracts/proto/` and `aegis-project/contracts/events/` are the
-canonical contracts, but **at the time of writing neither directory exists in
-that repository** and ADR-0003 is still `Proposed`. See
-[docs/CONTRACT_PROVENANCE.md](docs/CONTRACT_PROVENANCE.md) for what that means
-and what must happen when the real contracts land.
+canonical contracts and exist as of 2026-11-25 (ADR-0003 is `Accepted`). This
+repository vendors them and pins the commit in `contracts/PINNED_CONTRACT`;
+`scripts/verify-contract-pin.sh` fails if a vendored byte differs from that commit.
+See [docs/CONTRACT_PROVENANCE.md](docs/CONTRACT_PROVENANCE.md) before changing a
+message shape: a shape change starts in `aegis-project`, not here.
 
 ## Toolchain
 
