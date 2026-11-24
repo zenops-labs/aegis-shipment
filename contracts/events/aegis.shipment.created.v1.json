@@ -1,0 +1,45 @@
+{
+  "$comment": [
+    "PROVENANCE: RECONSTRUCTED, NOT COPIED. aegis-project/contracts/events/ does not",
+    "exist as of 2026-11-24. This schema is derived from the only authoritative",
+    "description that exists: docs/architecture/DATA_AND_MESSAGING.md section 3.",
+    "Canonical location when it lands: aegis-project/contracts/events/aegis.shipment.created.v1.json",
+    "Subject: aegis.shipment.created.v1",
+    "Producer: aegis-shipment. Consumers: worker, audit.",
+    "Compatibility: additive only. A consumer built against version N must work",
+    "against N+1. Fields are added, never repurposed or removed.",
+    "Do not add a field here to make this service's life easier; that is a",
+    "contract PR in aegis-project, which is outside this repository's authority."
+  ],
+  "$id": "aegis.shipment.created.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["shipment_id", "reference", "origin", "destination", "occurred_at"],
+  "properties": {
+    "shipment_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The shipment's id. Also the aggregate id."
+    },
+    "reference": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]{4,64}$",
+      "description": "The opaque reference the caller supplied."
+    },
+    "origin": {
+      "type": "string",
+      "pattern": "^[A-Z0-9]{1,8}$",
+      "description": "Coarse synthetic site code. No address, no PII."
+    },
+    "destination": {
+      "type": "string",
+      "pattern": "^[A-Z0-9]{1,8}$",
+      "description": "Coarse synthetic site code. No address, no PII."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the shipment was created, RFC 3339, UTC."
+    }
+  }
+}

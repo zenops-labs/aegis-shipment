@@ -1,0 +1,38 @@
+{
+  "$comment": [
+    "PROVENANCE: RECONSTRUCTED, NOT COPIED. aegis-project/contracts/events/ does not",
+    "exist as of 2026-11-24. This schema is derived from the only authoritative",
+    "description that exists: docs/architecture/DATA_AND_MESSAGING.md section 3.",
+    "Canonical location when it lands: aegis-project/contracts/events/aegis.shipment.status_changed.v1.json",
+    "Subject: aegis.shipment.status_changed.v1",
+    "Producer: aegis-shipment. Consumers: worker, audit.",
+    "Compatibility: additive only. A consumer built against version N must work",
+    "against N+1. Fields are added, never repurposed or removed."
+  ],
+  "$id": "aegis.shipment.status_changed.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["shipment_id", "from", "to", "occurred_at"],
+  "properties": {
+    "shipment_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The shipment whose status changed."
+    },
+    "from": {
+      "type": "string",
+      "enum": ["created", "in_transit", "delivered", "cancelled"],
+      "description": "The status before the move. Always a status the table allows to move."
+    },
+    "to": {
+      "type": "string",
+      "enum": ["created", "in_transit", "delivered", "cancelled"],
+      "description": "The status after the move. Always a legal neighbour of `from` in the transition table."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the move happened, RFC 3339, UTC."
+    }
+  }
+}

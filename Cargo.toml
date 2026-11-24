@@ -24,6 +24,11 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 # A request path must never panic; these turn the common routes to a panic into
 # a compile error rather than a review comment.
+#
+# Test targets opt out with `#![allow(clippy::unwrap_used, clippy::expect_used,
+# clippy::panic)]` at the top of the test file: a test that cannot fail with a
+# useful message is a worse test, and no test is on a request path. Do not opt
+# production code out.
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
@@ -39,6 +44,9 @@ shipment-store = { path = "crates/store" }
 # Runtime and transport.
 tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 tonic = { version = "0.14", features = ["transport"] }
+# tonic 0.14 emits code referencing tonic_prost::ProstCodec directly, so the codec
+# crate must be a dependency of every crate that includes generated code.
+tonic-prost = "0.14"
 tonic-health = "0.14"
 prost = "0.14"
 prost-types = "0.14"
