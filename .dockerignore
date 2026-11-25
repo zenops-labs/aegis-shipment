@@ -1,0 +1,12 @@
+# Build output and local state. Excluding target/ is what keeps the build
+# context small and stops a host-built binary leaking into the image.
+target/
+.git/
+.gitignore
+*.md
+docs/
+tests/
+scripts/
+**/*.rs.bk
+.env
+.env.*
