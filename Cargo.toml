@@ -34,6 +34,15 @@ expect_used = "deny"
 panic = "deny"
 
 [workspace.dependencies]
+# Application metrics served over a small HTTP listener on a separate port.
+# gRPC cannot serve the Prometheus text format, so a second listener is the
+# honest way to expose metrics from a gRPC-only service. Licence: MIT/Apache-2.0.
+prometheus = { version = "0.14", default-features = false }
+# Minimal HTTP/1 server for /metrics only. hyper is already in the tree via
+# tonic, so this adds no new transitive dependency.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 # Internal crates.
 shipment-contract = { path = "crates/contract" }
 shipment-domain = { path = "crates/domain" }

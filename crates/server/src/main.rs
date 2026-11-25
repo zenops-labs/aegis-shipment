@@ -120,6 +120,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let addr = config.grpc_addr.parse()?;
+
+    // The metrics listener runs alongside gRPC and stops when the same shutdown
+    // signal fires. It has its own port because gRPC cannot serve the Prometheus
+    // text format; see crates/service/src/metrics_server.rs.
+    let metrics_addr: std::net::SocketAddr = std::env::var("AEGIS_METRICS_ADDR")
+        .unwrap_or_else(|_| "0.0.0.0:9090".to_owned())
+        .parse()?;
+    let metrics_shutdown = shutdown_rx.clone();
+    tokio::spawn(async move {
+        let mut watch = metrics_shutdown;
+        let stop = async move {
+            // `changed()` errors when the sender is dropped, which is also a
+            // reason to stop. Either way the listener ends.
+            let _ = watch.changed().await;
+        };
+        if let Err(error) = shipment_service::metrics_server::serve_metrics(metrics_addr, stop).await
+        {
+            error!(error = %error, "metrics listener stopped with an error");
+        }
+    });
+
     let serve = tonic::transport::Server::builder()
         .add_service(health_service)
         .add_service(ShipmentServiceServer::new(service))

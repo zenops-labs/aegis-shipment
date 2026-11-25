@@ -6,6 +6,8 @@ pub mod consumer;
 pub mod deadline;
 pub mod error;
 pub mod grpc;
+pub mod metrics;
+pub mod metrics_server;
 pub mod readiness;
 pub mod telemetry;
 

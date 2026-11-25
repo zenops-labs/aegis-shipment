@@ -16,6 +16,10 @@ workspace = true
 integration = []
 
 [dependencies]
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+prometheus.workspace = true
 async-nats.workspace = true
 chrono.workspace = true
 opentelemetry.workspace = true

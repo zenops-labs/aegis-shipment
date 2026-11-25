@@ -74,6 +74,19 @@ fn encode_page_token(recorded_at: chrono::DateTime<Utc>, id: Uuid) -> String {
     format!("{}:{id}", convert::timestamp_to_wire(recorded_at))
 }
 
+/// Record one finished RPC.
+///
+/// Called at the single return point of each handler rather than inside the
+/// business logic, so a rejection and a success are both counted. A metric that
+/// only counts successes hides exactly the traffic an operator needs to see.
+fn record<T>(method: &str, started: std::time::Instant, result: &Result<T, Status>) {
+    let code: i32 = match result {
+        Ok(_) => 0,
+        Err(status) => status.code() as i32,
+    };
+    crate::metrics::Metrics::global().observe(method, code, started.elapsed().as_secs_f64());
+}
+
 #[tonic::async_trait]
 impl ShipmentService for ShipmentServiceImpl {
     async fn create_shipment(
@@ -91,8 +104,9 @@ impl ShipmentService for ShipmentServiceImpl {
             .get(crate::telemetry::TRACEPARENT)
             .and_then(|value| value.to_str().ok())
             .map(crate::telemetry::parent_from_traceparent)
-            .unwrap_or_else(opentelemetry::Context::new);
+            .unwrap_or_default();
 
+        let started = std::time::Instant::now();
         let span = tracing::info_span!("create_shipment");
         {
             use tracing_opentelemetry::OpenTelemetrySpanExt as _;
@@ -101,7 +115,7 @@ impl ShipmentService for ShipmentServiceImpl {
             let _ = span.set_parent(parent);
         }
 
-        async move {
+        let outcome_result = async move {
             let inner = request.into_inner();
 
             let reference = Reference::parse(&inner.reference)?;
@@ -149,8 +163,14 @@ impl ShipmentService for ShipmentServiceImpl {
             }))
         }
         .instrument(span)
-        .await
-        .map_err(ServiceError::into_status)
+        .await;
+
+        // Record both outcomes at one place. Counting only errors would make a
+        // healthy service look idle, and counting only successes would hide the
+        // rejections an operator needs to see.
+        let result = outcome_result.map_err(ServiceError::into_status);
+        record("CreateShipment", started, &result);
+        result
     }
 
     async fn get_shipment(
