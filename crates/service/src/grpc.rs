@@ -81,7 +81,25 @@ impl ShipmentService for ShipmentServiceImpl {
         request: Request<CreateShipmentRequest>,
     ) -> Result<Response<CreateShipmentResponse>, Status> {
         let timeout = effective_timeout(request.metadata());
+
+        // Adopt the caller's trace. Without this the span below starts a new
+        // trace and the edge's span is unrelated, so one request appears as two
+        // disconnected traces -- the failure mode this whole module exists to
+        // prevent.
+        let parent: opentelemetry::Context = request
+            .metadata()
+            .get(crate::telemetry::TRACEPARENT)
+            .and_then(|value| value.to_str().ok())
+            .map(crate::telemetry::parent_from_traceparent)
+            .unwrap_or_else(opentelemetry::Context::new);
+
         let span = tracing::info_span!("create_shipment");
+        {
+            use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+            // Failure here means no exporter is installed, which is a supported
+            // local configuration, so it is not an error.
+            let _ = span.set_parent(parent);
+        }
 
         async move {
             let inner = request.into_inner();

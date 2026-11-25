@@ -25,6 +25,53 @@ use tracing_subscriber::util::SubscriberInitExt;
 /// Tonic normalises to lower case on insert.
 pub const TRACEPARENT: &str = "traceparent";
 
+/// Build a parent [`Context`] from an inbound `traceparent` header.
+///
+/// Without this, a service that defines the header constant and never uses it
+/// produces traces that look correct in isolation and are disconnected from the
+/// caller: the edge starts a span, this service starts another, and the two are
+/// separate traces of one request. That is worse than no tracing, because a
+/// dashboard shows two healthy traces instead of one broken chain.
+///
+/// A malformed header yields an empty context rather than an error. An
+/// observability header must not be able to fail a business request, and the
+/// resulting trace simply starts here.
+pub fn parent_from_traceparent(value: &str) -> opentelemetry::Context {
+    use opentelemetry::trace::{
+        SpanContext, SpanId, TraceContextExt as _, TraceFlags, TraceId, TraceState,
+    };
+
+    // W3C format: 00-<32 hex trace id>-<16 hex span id>-<2 hex flags>
+    let mut parts = value.split('-');
+    let (Some(version), Some(trace), Some(span), Some(flags), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return opentelemetry::Context::new();
+    };
+
+    if version != "00" || trace.len() != 32 || span.len() != 16 || flags.len() != 2 {
+        return opentelemetry::Context::new();
+    }
+
+    let (Ok(trace_id), Ok(span_id), Ok(flags)) = (
+        TraceId::from_hex(trace),
+        SpanId::from_hex(span),
+        u8::from_str_radix(flags, 16),
+    ) else {
+        return opentelemetry::Context::new();
+    };
+
+    let span_context = SpanContext::new(
+        trace_id,
+        span_id,
+        TraceFlags::new(flags),
+        true,
+        TraceState::default(),
+    );
+
+    opentelemetry::Context::new().with_remote_span_context(span_context)
+}
+
 /// The metadata key for baggage, propagated but never used to make decisions.
 pub const TRACESTATE: &str = "tracestate";
 
