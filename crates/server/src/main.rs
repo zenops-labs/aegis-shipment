@@ -31,6 +31,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "starting shipment-server"
     );
 
+    // Refuse a plaintext database before connecting.
+    //
+    // Checked here rather than inside `connect_runtime` so the failure names the
+    // deployment problem in the startup log instead of surfacing as a TLS
+    // negotiation error from the driver, which reads like a network fault.
+    if let Err(reason) = shipment_store::ensure_tls_or_refuse(&config.database_url) {
+        tracing::error!(%reason, "refusing to start");
+        return Err(reason.into());
+    }
+
     let pool = shipment_store::connect_runtime(&config.database_url).await?;
     let service = ShipmentServiceImpl::new(pool.clone());
 
