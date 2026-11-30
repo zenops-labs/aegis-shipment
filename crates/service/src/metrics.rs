@@ -46,7 +46,9 @@ impl Metrics {
             // Buckets around the 1.5s domain deadline in DATA_AND_MESSAGING.md §6,
             // so a request close to the deadline lands in a bucket rather than
             // being interpolated.
-            .buckets(vec![0.001, 0.005, 0.010, 0.025, 0.050, 0.100, 0.500, 1.000, 1.500]),
+            .buckets(vec![
+                0.001, 0.005, 0.010, 0.025, 0.050, 0.100, 0.500, 1.000, 1.500,
+            ]),
             &["method"],
         )
         .unwrap_or_else(|_| unreachable!("metric definition is static and valid"));
@@ -57,7 +59,11 @@ impl Metrics {
         let _ = registry.register(Box::new(requests.clone()));
         let _ = registry.register(Box::new(duration.clone()));
 
-        Self { registry, requests, duration }
+        Self {
+            registry,
+            requests,
+            duration,
+        }
     }
 
     pub fn global() -> &'static Metrics {
@@ -92,8 +98,14 @@ mod tests {
         let metrics: Metrics = Metrics::build();
         metrics.observe("CreateShipment", 0, 0.02);
         let text: String = metrics.render().expect("render must not fail");
-        assert!(text.contains("aegis_shipment_grpc_requests_total"), "{text}");
-        assert!(text.contains("aegis_shipment_grpc_request_duration_seconds"), "{text}");
+        assert!(
+            text.contains("aegis_shipment_grpc_requests_total"),
+            "{text}"
+        );
+        assert!(
+            text.contains("aegis_shipment_grpc_request_duration_seconds"),
+            "{text}"
+        );
         assert!(text.contains("method=\"CreateShipment\""), "{text}");
         assert!(text.contains("code=\"0\""), "{text}");
     }

@@ -78,10 +78,12 @@ pub fn ensure_tls(database_url: &str, allow_plaintext: bool) -> Result<(), Strin
         return Ok(());
     }
 
-    Err("DATABASE_URL has no sslmode, so the connection would be plaintext. \
+    Err(
+        "DATABASE_URL has no sslmode, so the connection would be plaintext. \
          Set `sslmode=verify-full` (RDS) or `sslmode=require`. For a local \
          database with no TLS listener, set AEGIS_ALLOW_PLAINTEXT_DB=1 explicitly."
-        .to_owned())
+            .to_owned(),
+    )
 }
 
 pub async fn connect_runtime_with_acquire_timeout(
@@ -138,7 +140,10 @@ mod tests {
         let err: String = ensure_tls("postgres://u:p@host:5432/db", false)
             .err()
             .unwrap_or_else(|| String::from("a plaintext DSN must be refused"));
-        assert!(err.contains("sslmode"), "the message must name the fix: {err}");
+        assert!(
+            err.contains("sslmode"),
+            "the message must name the fix: {err}"
+        );
         assert!(
             err.contains("AEGIS_ALLOW_PLAINTEXT_DB"),
             "the message must name the lab escape hatch: {err}"

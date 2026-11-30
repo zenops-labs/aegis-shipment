@@ -43,9 +43,13 @@ pub fn parent_from_traceparent(value: &str) -> opentelemetry::Context {
 
     // W3C format: 00-<32 hex trace id>-<16 hex span id>-<2 hex flags>
     let mut parts = value.split('-');
-    let (Some(version), Some(trace), Some(span), Some(flags), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
-    else {
+    let (Some(version), Some(trace), Some(span), Some(flags), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
         return opentelemetry::Context::new();
     };
 

@@ -145,7 +145,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // reason to stop. Either way the listener ends.
             let _ = watch.changed().await;
         };
-        if let Err(error) = shipment_service::metrics_server::serve_metrics(metrics_addr, stop).await
+        if let Err(error) =
+            shipment_service::metrics_server::serve_metrics(metrics_addr, stop).await
         {
             error!(error = %error, "metrics listener stopped with an error");
         }
