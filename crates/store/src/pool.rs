@@ -11,6 +11,48 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
+
+/// The pool size, overridable with `AEGIS_DB_POOL_SIZE`.
+///
+/// Ten is the right default when this service owns its database. It is wrong
+/// when several environments share ONE database pod, which is what the lab
+/// does: three environments x ten connections exhausts a stock PostgreSQL
+/// (`max_connections = 5`) before the first replica is ready, and the symptom
+/// is `PoolTimedOut` rather than anything that names the cause.
+///
+/// A bad value is ignored in favour of the default rather than failing the
+/// process. A typo in an environment variable should not stop a service from
+/// starting when there is a safe value to fall back to; the warning names it so
+/// the mistake is visible.
+pub fn pool_size_from_env() -> u32 {
+    match std::env::var("AEGIS_DB_POOL_SIZE") {
+        Err(_) => DEFAULT_MAX_CONNECTIONS,
+        Ok(raw) => parse_pool_size(Some(&raw)),
+    }
+}
+
+/// The parsing half of [`pool_size_from_env`], separated so it can be tested.
+///
+/// The workspace forbids `unsafe`, and `std::env::set_var` is unsafe in edition
+/// 2024 because it races with other threads reading the environment. Splitting
+/// the pure function out is the way to test the behaviour without writing to
+/// the environment at all - the same reason `ensure_tls` takes its override as
+/// a parameter.
+pub fn parse_pool_size(raw: Option<&str>) -> u32 {
+    let Some(raw) = raw else {
+        return DEFAULT_MAX_CONNECTIONS;
+    };
+    match raw.trim().parse::<u32>() {
+        Ok(n) if n >= 1 => n,
+        _ => {
+            eprintln!(
+                "aegis: AEGIS_DB_POOL_SIZE={raw:?} is not a positive integer; \
+                 using {DEFAULT_MAX_CONNECTIONS}"
+            );
+            DEFAULT_MAX_CONNECTIONS
+        }
+    }
+}
 pub const DEFAULT_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Connect as the runtime role. Readiness calls this, so it must fail rather
@@ -91,7 +133,7 @@ pub async fn connect_runtime_with_acquire_timeout(
     acquire_timeout: Duration,
 ) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new()
-        .max_connections(DEFAULT_MAX_CONNECTIONS)
+        .max_connections(pool_size_from_env())
         .acquire_timeout(acquire_timeout)
         // One statement at a time per connection keeps a slow query from holding
         // several pool slots and is the default; stated so it is not changed
@@ -113,7 +155,7 @@ mod tests {
     //! override as a parameter precisely so the tests can exercise both branches
     //! without `set_var`, which the workspace forbids as unsafe.
 
-    use super::{ensure_tls, requires_tls};
+    use super::{DEFAULT_MAX_CONNECTIONS, ensure_tls, parse_pool_size, requires_tls};
 
     /// Every form that means "encrypted" must be accepted. A guard that rejects
     /// a correct production DSN breaks the deployment it exists to protect.
@@ -179,5 +221,29 @@ mod tests {
     #[test]
     fn the_escape_hatch_does_not_affect_tls_dsns() {
         assert!(ensure_tls("postgres://u:p@host/db?sslmode=verify-full", true).is_ok());
+    }
+
+    #[test]
+    fn pool_size_defaults_when_unset() {
+        assert_eq!(parse_pool_size(None), DEFAULT_MAX_CONNECTIONS);
+    }
+
+    #[test]
+    fn pool_size_accepts_a_positive_integer() {
+        assert_eq!(parse_pool_size(Some("5")), 5);
+        // Whitespace is tolerated because a value set from a shell or a YAML
+        // block scalar arrives with a trailing newline more often than not.
+        assert_eq!(parse_pool_size(Some(" 5\n")), 5);
+    }
+
+    #[test]
+    fn pool_size_rejects_values_that_would_break_connecting() {
+        // Zero is the dangerous one: sqlx panics on a zero max_connections, and
+        // a panic at startup reads as a crash loop rather than a misconfiguration.
+        assert_eq!(parse_pool_size(Some("0")), DEFAULT_MAX_CONNECTIONS);
+        // Negative cannot parse into u32 at all.
+        assert_eq!(parse_pool_size(Some("-1")), DEFAULT_MAX_CONNECTIONS);
+        assert_eq!(parse_pool_size(Some("five")), DEFAULT_MAX_CONNECTIONS);
+        assert_eq!(parse_pool_size(Some("")), DEFAULT_MAX_CONNECTIONS);
     }
 }
